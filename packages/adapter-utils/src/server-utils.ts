@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { constants as fsConstants, promises as fs, readFileSync, type Dirent } from "node:fs";
+import { constants as fsConstants, promises as fs, type Dirent } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sanitizeRemoteExecutionEnv } from "./remote-execution-env.js";
@@ -2348,40 +2348,6 @@ export function sanitizeInheritedPaperclipEnv(baseEnv: NodeJS.ProcessEnv): NodeJ
   return env;
 }
 
-// Settings that belong to the server alone. An agent's process does not inherit them; the agent's own settings of the same name
-// still reach it, because the caller puts those on top. patches/acpx does the same for agents that run over ACP: keep both lists
-// alike.
-export const SERVER_ONLY_ENV = [
-  "DATABASE_URL",
-  "PAPERCLIP_AGENT_JWT_SECRET",
-  "BETTER_AUTH_SECRET",
-  "PAPERCLIP_SECRETS_MASTER_KEY",
-  "PAPERCLIP_SECRETS_MASTER_KEY_FILE",
-];
-
-function readServerOnlySwitch(): string {
-  return readFileSync(path.join(resolvePaperclipInstanceRootForAdapter(), "server-only-env.txt"), "utf8");
-}
-
-// The switch is read at every start. No file, or an empty one: as before. "all", or agent ids, one a line: on for them.
-export function withoutServerOnlyEnv(
-  inheritedEnv: NodeJS.ProcessEnv,
-  agentId: string | undefined,
-  readSwitch: () => string = readServerOnlySwitch,
-): NodeJS.ProcessEnv {
-  let on: string[] = [];
-  try {
-    on = readSwitch().split(/\s+/).filter(Boolean);
-  } catch {
-    return inheritedEnv;
-  }
-  // A process that is started for no agent, to ask a program for its version for one, counts as named.
-  if (on.length === 0 || (agentId !== undefined && !on.includes("all") && !on.includes(agentId))) return inheritedEnv;
-  const env = { ...inheritedEnv };
-  for (const name of SERVER_ONLY_ENV) delete env[name];
-  return env;
-}
-
 export function defaultPathForPlatform() {
   if (process.platform === "win32") {
     return "C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem";
@@ -3340,7 +3306,7 @@ export async function runChildProcess(
   const onLogError = opts.onLogError ?? ((err, id, msg) => console.warn({ err, runId: id }, msg));
   return new Promise<RunProcessResult>((resolve, reject) => {
     const rawMerged: NodeJS.ProcessEnv = {
-      ...withoutServerOnlyEnv(sanitizeInheritedPaperclipEnv(process.env), opts.env.PAPERCLIP_AGENT_ID),
+      ...sanitizeInheritedPaperclipEnv(process.env),
       ...opts.env,
     };
 

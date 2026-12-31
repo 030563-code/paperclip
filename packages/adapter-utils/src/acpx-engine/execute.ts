@@ -83,7 +83,6 @@ import {
   DEFAULT_ACP_ENGINE_TIMEOUT_SEC,
   DEFAULT_ACP_ENGINE_WARM_HANDLE_IDLE_MS,
 } from "./constants.js";
-import { envNamesOnlyStore, namesOnlyFor } from "./env-names-only-store.js";
 import {
   createRuntimeSpanRunner,
   emitSkippedStartupStep,
@@ -3289,11 +3288,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // fingerprint / compat key are unaffected — this redirects ONLY the host
         // `spawn()` `chdir`, not the in-sandbox data path.
         spawnCwd: prepared.hostSpawnCwd,
-        sessionStore: envNamesOnlyStore(
-          createRuntimeStore({ stateDir: prepared.stateDir }),
-          () => prepared.env,
-          namesOnlyFor(ctx.agent.id, () => fsSync.readFileSync(path.join(defaultPaperclipInstanceDir(), "session-env-names-only"), "utf8")),
-        ),
+        sessionStore: createRuntimeStore({ stateDir: prepared.stateDir }),
         agentRegistry: prepared.agentRegistry,
         permissionMode: prepared.permissionMode,
         nonInteractivePermissions: prepared.nonInteractivePermissions,
