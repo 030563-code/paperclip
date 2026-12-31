@@ -403,6 +403,71 @@ describe("claude execute", () => {
     }
   });
 
+  it("keeps the server's own settings from the agents the switch names", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-claude-server-only-"));
+    const { workspace, commandPath, capturePath, restore } = await setupExecuteEnv(root, {
+      commandWriter: async (file) => {
+        const script = `#!/usr/bin/env node
+const names = ["DATABASE_URL", "BETTER_AUTH_SECRET", "SHARED_SETTING", "OWN_KEY", "PAPERCLIP_AGENT_ID", "PAPERCLIP_API_KEY"];
+require("node:fs").writeFileSync(process.env.PAPERCLIP_TEST_CAPTURE_PATH, JSON.stringify(Object.fromEntries(names.map((name) => [name, process.env[name] ?? "absent"]))));
+console.log(JSON.stringify({ type: "result", session_id: "11111111-1111-4111-8111-111111111111", result: "hello", usage: { input_tokens: 1, cache_read_input_tokens: 0, output_tokens: 1 } }));
+`;
+        await fs.writeFile(file, script, "utf8");
+        await fs.chmod(file, 0o755);
+      },
+    });
+    const server = {
+      DATABASE_URL: "pretend-server-database",
+      BETTER_AUTH_SECRET: "pretend-server-auth",
+      SHARED_SETTING: "shared",
+      PAPERCLIP_HOME: path.join(root, "home"),
+      PAPERCLIP_INSTANCE_ID: "default",
+    };
+    const before = Object.keys(server).map((name) => [name, process.env[name]] as const);
+    Object.assign(process.env, server);
+    const switchFile = path.join(root, "home", "instances", "default", "server-only-env.txt");
+    await fs.mkdir(path.dirname(switchFile), { recursive: true });
+    try {
+      const run = async (agentId: string, own: Record<string, string> = {}) => {
+        const result = await execute({
+          runId: `run-${agentId}`,
+          agent: { id: agentId, companyId: "co-1", name: agentId, adapterType: "claude_local", adapterConfig: { engine: "cli" } },
+          runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+          config: {
+            engine: "cli",
+            command: commandPath,
+            cwd: workspace,
+            env: { PAPERCLIP_TEST_CAPTURE_PATH: capturePath, OWN_KEY: "own", ...own },
+            promptTemplate: "Do work.",
+          },
+          context: {},
+          authToken: "tok",
+          onLog: async () => {},
+        });
+        expect(result.exitCode).toBe(0);
+        return JSON.parse(await fs.readFile(capturePath, "utf8"));
+      };
+      const inherited = { DATABASE_URL: server.DATABASE_URL, BETTER_AUTH_SECRET: server.BETTER_AUTH_SECRET };
+      const always = { SHARED_SETTING: "shared", OWN_KEY: "own", PAPERCLIP_API_KEY: "tok" };
+
+      expect(await run("agent-1")).toEqual({ ...inherited, ...always, PAPERCLIP_AGENT_ID: "agent-1" });
+      await fs.writeFile(switchFile, "agent-1\n");
+      const without = { DATABASE_URL: "absent", BETTER_AUTH_SECRET: "absent" };
+      expect(await run("agent-1")).toEqual({ ...without, ...always, PAPERCLIP_AGENT_ID: "agent-1" });
+      expect(await run("agent-2")).toEqual({ ...inherited, ...always, PAPERCLIP_AGENT_ID: "agent-2" });
+      await fs.writeFile(switchFile, "all\n");
+      expect(await run("agent-2")).toEqual({ ...without, ...always, PAPERCLIP_AGENT_ID: "agent-2" });
+      expect(await run("agent-2", { DATABASE_URL: "own-database" })).toMatchObject({ DATABASE_URL: "own-database" });
+    } finally {
+      for (const [name, value] of before) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      restore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   /**
    * Regression tests for https://github.com/paperclipai/paperclip/issues/2848
    *
