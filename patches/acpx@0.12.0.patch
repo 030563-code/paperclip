@@ -1,5 +1,5 @@
 diff --git a/dist/live-checkpoint-ClPCSdrW.js b/dist/live-checkpoint-ClPCSdrW.js
-index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73ee2ad1626 100644
+index 243c9d13bcba520923b63adfddad75cf2d94362d..e4c9664e0d9b3bae9c176bc4fcdb41215b3ed6a9 100644
 --- a/dist/live-checkpoint-ClPCSdrW.js
 +++ b/dist/live-checkpoint-ClPCSdrW.js
 @@ -1532,7 +1532,7 @@ const ZED_TAG_KEYS = /* @__PURE__ */ new Set([
@@ -20,9 +20,39 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  		current: state.current,
  		quote: state.quote,
  		escaping: true,
-@@ -3959,7 +3959,24 @@ var AcpClient = class {
--		this.attachAgentLifecycleObservers(child);
-+		this.attachAgentLifecycleObservers(child);
+@@ -2912,8 +2912,27 @@ function promotePrefixedAuthEnvironment(env) {
+ 	}
+ 	return protectedKeys;
+ }
+-function buildAgentEnvironment(authCredentials, sessionEnv) {
++// Settings that belong to the server alone never reach an agent's process. An agent's own settings of the same name still
++// do: they come in through sessionEnv, on top. On for the agents named in the switch file (one id a line, or "all").
++const SERVER_ONLY_ENV = ["DATABASE_URL", "PAPERCLIP_AGENT_JWT_SECRET", "BETTER_AUTH_SECRET", "PAPERCLIP_SECRETS_MASTER_KEY", "PAPERCLIP_SECRETS_MASTER_KEY_FILE"];
++function readServerOnlySwitch() {
++	return readFileSync(path.join(process.env.PAPERCLIP_HOME || "/paperclip", "instances", process.env.PAPERCLIP_INSTANCE_ID || "default", "server-only-env.txt"), "utf8");
++}
++function inheritedAgentEnv(sessionEnv, readSwitch = readServerOnlySwitch) {
+ 	const env = { ...process.env };
++	let on = [];
++	try {
++		on = readSwitch().split(/\s+/).filter(Boolean);
++	} catch {
++		return env;
++	}
++	// A process that is started only to close a session comes without an agent's settings: it counts as named.
++	const id = sessionEnv?.PAPERCLIP_AGENT_ID;
++	if (on.length > 0 && (id === void 0 || on.includes("all") || on.includes(id))) for (const name of SERVER_ONLY_ENV) delete env[name];
++	return env;
++}
++function buildAgentEnvironment(authCredentials, sessionEnv) {
++	const env = inheritedAgentEnv(sessionEnv);
+ 	const protectedAuthEnvKeys = promotePrefixedAuthEnvironment(env);
+ 	if (authCredentials) for (const [methodId, credential] of Object.entries(authCredentials)) {
+ 		addAuthCredentialEnvKeys(protectedAuthEnvKeys, methodId, credential);
+@@ -3957,9 +3976,26 @@ var AcpClient = class {
+ 		this.lastAgentExit = void 0;
+ 		this.lastKnownPid = child.pid ?? void 0;
+ 		this.attachAgentLifecycleObservers(child);
 +		if (this.options.onAgentSpawn) {
 +			try {
 +				if (typeof child.pid !== "number" || child.pid <= 0) {
@@ -46,7 +76,7 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  			if (!this.options.verbose) return;
  			process.stderr.write(chunk);
  		});
-@@ -3994,7 +4011,7 @@ var AcpClient = class {
+@@ -3994,7 +4030,7 @@ var AcpClient = class {
  			geminiAcp: isGeminiAcpCommand(spawnCommand, args),
  			copilotAcp: isCopilotAcpCommand(spawnCommand, args),
  			claudeAcp: isClaudeAcpCommand(spawnCommand, args),
@@ -56,7 +86,7 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  	}
  	logAgentLaunch(plan) {
 diff --git a/dist/runtime.d.ts b/dist/runtime.d.ts
-index ccdbe5b032521518022223733049b8b38793473b..3d4e04231e78efeecd8540735b08e1e43547ff2d 100644
+index ccdbe5b032521518022223733049b8b38793473b..39f2c719f0ff60726c207e9c9fd93a61f000653a 100644
 --- a/dist/runtime.d.ts
 +++ b/dist/runtime.d.ts
 @@ -266,6 +266,9 @@ type AcpRuntimeOptions = {
@@ -70,7 +100,7 @@ index ccdbe5b032521518022223733049b8b38793473b..3d4e04231e78efeecd8540735b08e1e4
      signal: AbortSignal;
    }) => Promise<AcpPermissionDecision | undefined>;
 diff --git a/dist/runtime.js b/dist/runtime.js
-index 6c9cc999e50a11c399c68b3a0f1b7af4bc2317c0..33b5054b2906502d1d4b512bfa259bd2ba5a9f05 100644
+index 6c9cc999e50a11c399c68b3a0f1b7af4bc2317c0..9a6a46c234df2659c8beab1b6fe7e77e7af99f44 100644
 --- a/dist/runtime.js
 +++ b/dist/runtime.js
 @@ -744,7 +744,8 @@ var AcpRuntimeManager = class {
@@ -84,7 +114,7 @@ index 6c9cc999e50a11c399c68b3a0f1b7af4bc2317c0..33b5054b2906502d1d4b512bfa259bd2
  	async readPendingPersistentClient(record, options) {
  		const pendingClient = this.pendingPersistentClients.get(record.acpxRecordId);
 diff --git a/dist/session-options-jkYbBxGE.d.ts b/dist/session-options-jkYbBxGE.d.ts
-index 9d37f377fb6a0828e0d2bc5a48754f3aa71509a4..680bc080fc5d6ffd266ed1b27d3d5056add9d980 100644
+index 9d37f377fb6a0828e0d2bc5a48754f3aa71509a4..67e76a67ef8259532cb02a39eedfab5061313136 100644
 --- a/dist/session-options-jkYbBxGE.d.ts
 +++ b/dist/session-options-jkYbBxGE.d.ts
 @@ -84,6 +84,9 @@ type AcpClientOptions = {
